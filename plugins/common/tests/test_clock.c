@@ -40,11 +40,35 @@ static void backward_time_reanchors(void)
 	CHECK(gf_clock_due(&c, 1000 + 4000000) == 44100);		// repart de 1000
 }
 
+static void forward_jump_reanchors(void)
+{
+	GfSampleClock c;
+	gf_clock_init(&c, 4000000, 44100, 0);
+	gf_clock_due(&c, 1000);
+	CHECK(gf_clock_due(&c, 12000000000ull) == 0);			// saut avant (SNA réécrit le compteur) : rien n'est dû
+	CHECK(gf_clock_due(&c, 12000000000ull + 4000000) == 44100);	// repart du cycle reçu
+}
+
+static void forward_jump_threshold_is_one_second(void)
+{
+	GfSampleClock c;
+	gf_clock_init(&c, 4000000, 44100, 0);
+	CHECK(gf_clock_due(&c, 4000000) == 44100);			// exactement une seconde : rendu normalement
+	CHECK(gf_clock_due(&c, 4000000 + 3999999) == 44099);	// juste en dessous : rendu normalement
+
+	GfSampleClock d;
+	gf_clock_init(&d, 4000000, 44100, 0);
+	CHECK(gf_clock_due(&d, 4000001) == 0);				// juste au-dessus : ré-ancrage
+	CHECK(gf_clock_due(&d, 4000001 + 4000000) == 44100);
+}
+
 int main(void)
 {
 	one_second_gives_rate_samples();
 	no_drift_with_small_steps();
 	anchor_offsets_the_origin();
 	backward_time_reanchors();
+	forward_jump_reanchors();
+	forward_jump_threshold_is_one_second();
 	return CHECK_DONE();
 }

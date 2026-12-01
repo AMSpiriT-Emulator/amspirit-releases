@@ -16,7 +16,7 @@ void gf_clock_anchor(GfSampleClock* c, uint64_t cycle)
 
 uint32_t gf_clock_due(GfSampleClock* c, uint64_t cycle)
 {
-	if (cycle < c->last)
+	if (cycle < c->last || cycle - c->last > c->clock_hz)	// retour en arrière ou saut de plus d'une seconde émulée
 	{
 		gf_clock_anchor(c, cycle);
 		return 0;
