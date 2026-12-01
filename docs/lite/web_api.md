@@ -1,7 +1,7 @@
 # AMSpiriT-Lite — Embedded HTTP Debug Server
 
-> **Documented version: AMSpiriT Lite 1.17.0.** Use this version or a newer
-> one — ideally exactly 1.17.0, so the doc matches the binary. If your build
+> **Documented version: AMSpiriT Lite 1.17.2.** Use this version or a newer
+> one — ideally exactly 1.17.2, so the doc matches the binary. If your build
 > differs, treat the running instance as authoritative: query `GET /api/doc`
 > (and `GET /api/doc/<name>`) for the endpoints it actually serves.
 
@@ -68,11 +68,12 @@ as long as the server is running.
 | `autotype_remaining` | `std::atomic<int>` | `0` | Characters/VK presses left to deliver, updated by the frontend each frame — source of `emu.autotyping`/`emu.autotype_remaining` |
 | `rw_active` / `rw_steps_back` / `rw_steps_fwd` / `rw_rewound` / `rw_step_kind` | `bool` / `int` / `int` / `bool` / `std::string` | `false` / `0` / `0` / `false` / `""` | Rewind state, written by the frontend each frame — source of the `rw_*` fields in `emu` (see `GET /api/state`) and consumed by `POST /api/rewind/back` |
 | `rw_enabled` / `rw_interval` / `rw_slots` | `bool` / `int` / `int` | `false` / `10` / `100` | Rewind configuration, written by the frontend each frame — source of the `rw_*` fields of `GET /api/config` |
-| `machine_sounds_unlocked` / `machine_sounds_live` | `bool` / `MachineSoundsChange` | `false` / — | Experimental features unlocked, and the machine sounds switches/volumes, written by the frontend each frame — gate and source of the `machine_sounds_*` fields of `/api/config` |
+| `machine_sounds_live` | `MachineSoundsChange` | — | Machine sounds switches/volumes, written by the frontend each frame — source of the `machine_sounds_*` fields of `/api/config` |
 | `render_monitor` / `render_crt` | `int` / `CrtParams` | `0` / — | Current CRT monitor preset and shader parameters, written by the frontend each frame — source of `GET /api/render` |
 | `debug_api` | `bool` | `false` | Set at startup: log every incoming request, response status, and SSE event |
 | `audio_devices` / `audio_current_device` | `std::vector<std::string>` / `std::string` | `{}` / `""` | Audio device list and current selection, populated by the frontend at startup — source of `GET /api/audio/devices` |
-| `audio_volume_pct` | `int` | `100` | Live output volume, snapshotted by the frontend each frame — source of `volume` in `GET /api/config` |
+| `audio_volume_pct` | `int` | `100` | Live master volume, snapshotted by the frontend each frame — source of `volume` in `GET /api/config` |
+| `cpc_volume_pct` | `int` | `100` | Live CPC mixer gain, snapshotted by the frontend each frame — source of `cpc_volume` in `GET /api/config` |
 
 #### `WebPending`
 
@@ -123,7 +124,7 @@ Consumed by `web_server_poll`.
 | `do_run_to` | `bool` | Resume until a one-shot target then pause |
 | `run_to_line` | `uint16_t` | Run-to target BASIC line (`0xFFFF` = use `run_to_addr`) |
 | `run_to_addr` | `uint16_t` | Run-to target statement address from `0xAE1B` |
-| `clear_codemap` | `bool` | Reset the executed-instruction bitmap and history |
+| `clear_codemap` | `bool` | Reset the code map (every RAM bank and ROM) and the history |
 | `set_monitor` | `bool` | Change CRT monitor preset |
 | `monitor_val` | `int` | New `MonitorPreset` value |
 | `set_crt` | `bool` | Apply new CRT shader parameters |
@@ -138,6 +139,8 @@ Consumed by `web_server_poll`.
 | `new_audio_device` | `std::string` | Device name; empty = system default |
 | `do_set_volume` | `bool` | Set the output volume (see `volume` in `POST /api/config`) |
 | `new_volume_pct` | `int` | New volume, 0–100 percent |
+| `do_set_cpc_volume` | `bool` | Set the CPC mixer gain (see `cpc_volume` in `POST /api/config`) |
+| `new_cpc_volume_pct` | `int` | New CPC gain, 0–100 percent |
 | `set_rewind` | `bool` | Reconfigure the rewind buffer (see `rw_*` in `POST /api/config`) |
 | `rw_enabled` / `rw_interval` / `rw_slots` | `int` | New rewind settings; `-1` = unchanged |
 | `history_size` | `int` | New Z80 history depth; `-1` = unchanged |
@@ -515,6 +518,12 @@ Otherwise, the embedded UI in the binary is used.
 
 **Response**: `200 text/html`
 
+The scripts and stylesheets the page loads beside itself (`disasm.js`) are
+served from the same directory as `html_path`: `GET /<name>` with a bare file
+name ending in `.js` or `.css`. A name with a directory, `..`, a `%` escape or
+another extension is never looked up on disk; it gets the API's `404`, like a
+missing file.
+
 ---
 
 ### `GET /api/state`
@@ -699,6 +708,7 @@ Returns the current configuration of `CORE_PARAM_IN`.
   "rom_lang": "EN",
   "mapping_keyboard": false,
   "volume": 100,
+  "cpc_volume": 100,
   "rw_enabled": false,
   "rw_interval": 10,
   "rw_slots": 100,
@@ -712,14 +722,22 @@ Returns the current configuration of `CORE_PARAM_IN`.
 **total** RAM in Ko — the 64 Ko of central RAM included — and is the unit
 `POST /api/config` accepts, so the two round-trip.
 
-Only 128, 192, 320 and 576 are ever reported. The core always provides one
-banked 64 Ko bank on every model, so 128 Ko is the floor and no smaller machine
-exists; and it delivers eight banks for every `CORE_EXTENDED_RAM_*` value at or
-above 512 Ko, so larger indexes report 576.
+Only 64, 128, 192, 320 and 576 are ever reported. `extended_ram` 0 is the
+model's built-in RAM: 64 Ko on a 464 / 664 / 464+ / GX4000, 128 Ko on a
+6128 / 6128+, so a 6128 never reports 64. A GX4000 takes no memory expansion:
+it always reports 64. The core delivers eight banks for
+every `CORE_EXTENDED_RAM_*` value at or above 512 Ko, so larger indexes report
+576.
 
 `volume` is the live output volume (0–100). The frontend snapshots it every
 frame, so it reflects changes made via hotkey (F7/F8), the mouse wheel, or this
 endpoint. (SDL frontend; the Qt frontend has its own native volume widget.)
+
+`cpc_volume` is the CPC mixer gain (0–100, default 100): the machine's own sound
+(PSG, beeper), applied before the machine sounds are added and before the master
+`volume`. Neither one changes what `/api/audio` records. Plugins play through their
+own audio layer, outside both: their volume is the `p_volume` parameter of
+`GET/POST /api/plugins`.
 
 `rw_enabled` / `rw_interval` / `rw_slots` are the rewind configuration — whether
 the snapshot buffer is on, frames between snapshots, and buffer capacity — as
@@ -735,13 +753,11 @@ for that Plus/GX4000 in this ROM language); `"failed"` (no ROM at all — the
 machine has no firmware; switch to a model whose ROMs exist); `"none"` before
 any change. The emulator keeps running in every case.
 
-**Experimental — machine sounds.** Only once the experimental features are unlocked
-(unlock sequence in the About window or on the splash), the object also carries
+**Machine sounds.** The object also carries
 `machine_sounds_drive`, `machine_sounds_tape`, `machine_sounds_tape_signal`, `machine_sounds_keyboard`
-(booleans) and `machine_sounds_drive_volume`, `machine_sounds_tape_volume`,
-`machine_sounds_keyboard_volume` (0–100): the mechanical sounds of the drive, tape
-and keyboard, mixed on top of the CPC audio. While locked these fields are
-absent.
+(booleans, derived: on = volume > 0) and `machine_sounds_drive_volume`, `machine_sounds_tape_volume`,
+`machine_sounds_keyboard_volume`, `machine_sounds_keyboard_user_volume` (0–100, 0 = off): the mechanical sounds of the drive, tape
+and keyboard, mixed on top of the CPC audio.
 
 ---
 
@@ -765,28 +781,28 @@ and applied by the main thread (including reset).
 
 | Field | Type | Effect |
 |---|---|---|
-| `cpc_model` | string | Change the CPC model: `"464"`, `"664"`, `"6128"`, `"6128+"`, `"464+"` or `"GX4000"` (triggers an implicit reset on the application side). Without `crtc_type`, a Plus takes CRTC 3 and a classic keeps its CRTC unless it was 3 (then 1) |
+| `cpc_model` | string | Change the CPC model: `"464"`, `"664"`, `"6128"`, `"6128+"`, `"464+"` or `"GX4000"` (triggers an implicit reset on the application side). Without `crtc_type`, a Plus takes CRTC 3 and a classic keeps its CRTC unless it was 3 (then 1). A new model keeps an expansion above 128 Ko (192, 320, 576), but gets its built-in RAM (64 Ko, or 128 Ko on a 6128 / 6128+) for a 64 or 128 Ko machine, unless `ram_kb` comes in the same request |
 | `crtc_type` | integer | Change the CRTC type (same), `0`–`4`. A Plus/GX4000 runs only `3`, a classic CPC anything but `3`; a pair the emulator cannot build — against the model in the request, else the one queued or running — is rejected (`400`) rather than rewritten |
-| `ram_kb` | integer | **Total** RAM in Ko (central 64 Ko included): `128`, `192`, `320` or `576`. Any other value — including the banked sizes like `512` — is rejected (`400`, `field: ram_kb`) rather than clamped. Resizing the RAM forces a **hard reset** |
+| `ram_kb` | integer | **Total** RAM in Ko (central 64 Ko included): `64`, `128`, `192`, `320` or `576`. Any other value — including the banked sizes like `512` — is rejected (`400`, `field: ram_kb`) rather than clamped. `64` is rejected too on a 6128 / 6128+, which has 128 Ko built in, and anything but `64` on a GX4000, which takes no memory expansion (both against the model in the request, else the one queued or running). Resizing the RAM forces a **hard reset** |
 | `rom_lang` | string | ROM language: `"FR"`, `"EN"`, `"SP"`, `"DA"` |
 | `mapping_keyboard` | boolean | Enable/disable keyboard mapping mode |
-| `volume` | integer | Set output volume 0–100 (SDL frontend; Qt uses its native widget) |
+| `volume` | integer | Set master volume 0–100: the CPC and the machine sounds, not the plugins (SDL frontend; Qt uses its native widget) |
+| `cpc_volume` | integer | Set the CPC mixer gain 0–100: the machine's own sound (PSG, beeper) only, below the master. Plugin volumes go through `POST /api/plugins` (`set_param`, parameter `p_volume`) |
 | `audio_device` | string | Switch the audio output device (`""` = system default). Device names come from `GET /api/audio/devices`. SDL frontend only |
 | `rw_enabled` | boolean | Enable/disable the rewind buffer |
 | `rw_interval` | integer | Frames between rewind snapshots, 1–500 (50 = 1 s). `1` = one snapshot per frame, the setting for debugging |
 | `rw_slots` | integer | Rewind buffer capacity, 10–2000 snapshots. Each snapshot takes ~1.6 MB of RAM |
 | `history_size` | integer | Depth of the Z80 instruction history, 1–100000 (default 20). Resizing empties it and clears the rewind buffer. Not persisted |
-| `machine_sounds_drive` / `machine_sounds_tape` / `machine_sounds_keyboard` | boolean | **Experimental.** Drive, tape and keyboard sounds on/off (keyboard = keys typed by the emulator: autotype, scripts) |
+| `machine_sounds_drive` / `machine_sounds_tape` / `machine_sounds_keyboard` | boolean | **Experimental.** Drive, tape and keyboard sounds on/off (keyboard = keys typed by the emulator: autotype, scripts). Alias of the volume: `false` sets it to 0, `true` restores the default only if it is 0; a volume in the same body wins |
 | `machine_sounds_tape_signal` | boolean | **Experimental.** Also hear the tape data signal |
-| `machine_sounds_drive_volume` / `machine_sounds_tape_volume` / `machine_sounds_keyboard_volume` | integer | **Experimental.** Volume of each source, 0–100 |
+| `machine_sounds_drive_volume` / `machine_sounds_tape_volume` / `machine_sounds_keyboard_volume` | integer | **Experimental.** Volume of each source, 0–100; 0 = off. For the keyboard: keys typed by the emulator (autotype, scripts, API) |
+| `machine_sounds_keyboard_user_volume` | integer | **Experimental.** Volume of the sounds of keys typed by the user, 0–100; 0 = off (default). The keyboard boolean is on when either keyboard volume is non-zero; `false` zeroes both, `true` restores only `machine_sounds_keyboard_volume` |
 
 Any `rw_*` change reconfigures the rewind buffer, which **clears** its history
 (same as the Qt/imgui Rewind settings dialog). Out-of-range values are rejected
 (`400`, `field: rw_*`), not clamped.
 
-The `machine_sounds_*` fields are refused with `403` while the experimental features
-are locked; the whole request is then rejected, other fields included. Once
-unlocked they are persisted like the settings menus.
+The `machine_sounds_*` fields are persisted like the settings menus.
 
 **Success response**: `200 application/json` — `{"cmd_seq":N}`  
 **Method error response**: `400 text/plain` — `Bad Request`
@@ -1160,6 +1176,8 @@ until `down:false`, until the `frames` budget runs out, or until a hard or soft 
 Several keys can be held at once, one call each. Releasing a key that is not held
 succeeds and does nothing. A hold does not wait behind `/api/keytype` text.
 
+The `frames` budget belongs to the hold, not to the key: releasing the key cancels it, and holding the key again replaces it, so an earlier budget never cuts a later hold short.
+
 A key stays down as long as *any* source holds it: if the host keyboard also holds
 the same key, releasing the hold does not let go of it, and the reverse.
 
@@ -1200,7 +1218,9 @@ would, until it is released.
 
 Each call states the **whole** joystick wanted, not a change: a direction left out is
 released. The state is merged with a real gamepad by OR, so neither source cancels
-the other. A hard or soft reset releases it.
+the other. A hard or soft reset releases it. The `frames` budget belongs to the state
+currently held: `release` cancels it and a new call replaces it, so an earlier budget
+never cuts a later state short.
 
 When no joystick is connected, the first call connects a digital one, as plugging a
 gamepad would. A joystick already chosen (analogue, mapped) is left as it is.
@@ -1480,16 +1500,50 @@ history (and clears the rewind buffer). The current depth is `history_size` in
 
 ### `GET /api/codemap` · `DELETE /api/codemap`
 
-`GET` returns a 65536-bit bitmap (8192 bytes, hex) marking every address at
-which an instruction has **started executing** since the last reset. Bit
-`addr` is set when an instruction begins at that address. Used to colour
-"code" vs "data" zones in the disassembler.
+The **carte de code**: every byte at which an instruction has **started
+executing** since the last reset, kept per physical memory (each RAM bank, the
+firmware ROM, each upper ROM). A mark made while a ROM was paged stays on that
+ROM: it never shows on the RAM paged at the same CPU address later, and a bank
+switched in at `#4000` does not inherit the marks of the previous one. Used to
+colour "code" vs "data" zones in the disassembler.
+
+Without parameters, `GET` returns the CPU view through the live mapping: a
+65536-bit bitmap (8192 bytes, hex), bit `addr` set when an instruction began at
+the byte now visible at `addr`. Byte `i` covers addresses `8i..8i+7`, bit 0 =
+`8i`.
 
 ```json
 {"hex":"0000....ffff"}
 ```
 
-`DELETE` clears the bitmap (and the instruction history).
+**Query parameters** (all optional; any of them switches to the full answer
+below):
+
+| Parameter | Effect |
+|---|---|
+| `view` | `cpu` (default) = the Z80's mapping; `fw` = firmware ROM + selected upper ROM, 32K |
+| `bank` | 16K bank (`Bnn:` numbering): this bank and the next ones up to the end of its 64K block, like `GET /api/ram`. A bank the current RAM size does not have → `400` field `bank` |
+| `ram` | `1`/`true` adds the bytes of the view |
+| `map` | CPU view only: read it through this mapping CPU instead of the live one — four slot names `FW` (firmware ROM), `Rnn` (upper ROM) or `Bnn` (bank), hex, comma-separated: `FW,B01,B02,R00`. Malformed, naming a bank not installed, or combined with `bank`/`view=fw` → `400` field `map` |
+
+```json
+{"view":"cpu","map":"FW,B01,B02,R00","hex":"0000....","ram":"3e01...."}
+```
+
+| Field | Meaning |
+|---|---|
+| `view` | `cpu`, `fw` or `bank` |
+| `map` | The 16K spaces shown, in address order (`FW,R07` for `view=fw`, `B04,B05,B06,B07` for `bank=4`) |
+| `hex` | Their marks, 2048 bytes per space |
+| `ram` | Their bytes (only with `ram`). An upper ROM other than the selected one reads as zeros until it has run code once |
+
+`hex`, `ram` and `map` are read together between two frames (the emulation loop
+holds a lock while a frame runs), so they always describe the same instant. A
+debugger that keeps `map` fixed while the machine runs sees a listing that does
+not jump each time the firmware pages a ROM in or out.
+
+`DELETE` clears the marks of every memory (RAM banks and ROMs) and the
+instruction history.
 
 **Response**: `200 application/json` — `{"cmd_seq":N}` for `DELETE`.
 
@@ -2469,8 +2523,8 @@ out. A **stale** `keymap.cfg` silently overrides the table — delete it to undo
 | PUT | `/api/breakpoints` | Replace the Z80, BASIC and/or raster breakpoints with the document GET returns |
 | DELETE | `/api/breakpoints` | Clear every breakpoint (Z80, BASIC, raster) |
 | GET | `/api/history` | Last executed Z80 instructions (depth set by `history_size`) |
-| GET | `/api/codemap` | Executed-instruction bitmap (code/data zones) |
-| DELETE | `/api/codemap` | Reset the executed-instruction bitmap + history |
+| GET | `/api/codemap` | Code map per RAM bank / ROM, as a view (code/data zones) |
+| DELETE | `/api/codemap` | Reset the code map of every memory + history |
 | GET | `/api/memmap` | ROM/RAM mapping per 16 KB region + RAM banking config |
 | DELETE | `/api/cartridge` | Eject the cartridge (banks leave the ROM catalog) and hard-reset |
 | GET | `/api/rommap` | ROM catalog: loaded firmware/extension/cartridge-bank ROMs and their sources |

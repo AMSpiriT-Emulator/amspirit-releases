@@ -16,12 +16,13 @@ The original, feature-complete Windows desktop application written by **David MA
 
 ### AMSpiriT Lite *(portable - experimental)*
 
-A cross-platform port of the same emulation core, targeting Linux, macOS, and Windows. Three frontends are included:
+A cross-platform port of the same emulation core, targeting Linux, macOS, and Windows. Several frontends are included:
 
 | Frontend | Status | Notes |
 |---|---|---|
 | **SDL2** | Working | Minimal desktop UI; drag-and-drop media loading; embedded HTTP debug server |
 | **Qt** | Working | Richer UI in progress; gamepad support via Qt5 Gamepad |
+| **ImGui** | Working | SDL2 + Dear ImGui; same menus and dialogs as Qt, lighter dependencies. Linux only for now |
 | **Headless** | Working | For testing, automation, CI |
 | **Libretro** | Partial | For use inside RetroArch |
 
@@ -42,8 +43,8 @@ Releases are published as GitHub Releases. Each release includes binaries for al
 | Platform | Architecture | Frontend | Package |
 |---|---|---|---|
 | Windows | x86_64 | AMSpiriT (original) | `.zip` |
-| Linux | x86_64 | AMSpiriT Lite - SDL + Qt | `AppImage` |
-| Linux | aarch64 | AMSpiriT Lite - SDL2 +Qt| `AppImage` |
+| Linux | x86_64 | AMSpiriT Lite - SDL2 + Qt + ImGui | `AppImage` |
+| Linux | aarch64 | AMSpiriT Lite - SDL2 + Qt + ImGui | `AppImage` |
 | macOS | Apple Silicon (arm64) | AMSpiriT Lite - SDL2 + Qt | `.dmg` |
 | Windows | x86_64 | AMSpiriT Lite - SDL2 +Qt | `.zip` |
 
